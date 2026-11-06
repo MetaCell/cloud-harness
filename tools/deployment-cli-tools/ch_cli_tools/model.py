@@ -86,7 +86,7 @@ import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal, cast
 
 from cloudharness_model import HarnessMainConfig  # type: ignore
@@ -459,10 +459,8 @@ class CHApp:
 
     @property
     def image_name(self):
-        name = resolve_path(
-            self.harness_config, "image_name", default=self.dockerfile.app.name
-        )
-        return f"{self.project.base_image_name()}/{name}"
+        name = resolve_path(self.harness_config, "image_name", default=self.dockerfile.app.name)
+        return str(PurePosixPath(self.project.base_image_name(), name))
 
     @property
     def is_buildable(self) -> bool:
@@ -815,7 +813,7 @@ class CHBaseImage:
 
     @property
     def image_name(self):
-        return f"{self.project.base_image_name()}/{self.name}"
+        return str(PurePosixPath(self.project.base_image_name(), self.name))
 
     def build_dependencies(self) -> list["CHApp | CHBaseImage | CHAppTask | str"]:
         return []
