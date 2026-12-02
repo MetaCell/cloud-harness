@@ -37,7 +37,7 @@ dependencies or the templates change. See [harness-generate](../../applications/
 `harness-generate ci-cd` generates `.github/workflows/ci--[NAME]--[ENV].yaml` from `github-template-[ENV].yaml`, a
 workflow with the stages of the Codefresh pipeline: image build, unit tests, helm deployment, rollout wait and
 API/E2E tests. Build, unit tests and deployment run with [Skaffold](https://skaffold.dev/), from the
-`deployment/skaffold-ci.yaml` the pipeline writes.
+`deployment/skaffold-ci.yaml` the pipeline writes; the API/E2E tests run with [harness-test](../../testing.md#run-api-and-e2e-tests-tests-manually).
 
 - Build: the `prepare` job runs `harness-deployment --write-env --write-skaffold-ci`, which asks the
   registry for every image's content-hash tag and writes `deployment/skaffold-ci.yaml` with only the images
@@ -54,6 +54,13 @@ API/E2E tests. Build, unit tests and deployment run with [Skaffold](https://skaf
   statefulsets are rolled out, tolerating restarts for up to 15 minutes. Skaffold labels every pod template
   with its run id: the workflow sets a constant one, so the apps whose image did not change are not restarted.
   Secret values reach helm with `--set-file`, from files the job writes under `~/.cloudharness/secrets`.
+- API/E2E tests: one job per application with API tests (`tests-api-[app]`) and one per application with E2E
+  tests (`tests-e2e-[app]`) install cloud-harness' tools and run `harness-test [paths] -i [app] --api` (or
+  `--e2e --headless`) on the runner, the command a developer runs against a deployment, with the chart the
+  `prepare` job wrote (`deployment/helm/values.yaml`): domain, test users and test settings are the ones the
+  deployment was made with. The jobs need Python, and the E2E ones Node and the system libraries Chrome needs
+  (all present on `ubuntu-latest`; a self-hosted runner image may lack Chrome's). The `test-api` and `test-e2e`
+  images are not built.
 - Templates: `deployment-configuration/github-template.yaml` (job prototypes and shared steps) plus
   `github-template-[dev|stage|prod|test].yaml` (name, triggers, per-environment deltas), layered and overridable
   from your project's `deployment-configuration/` like the Codefresh ones. A `jobs.tests-api-[app]` or

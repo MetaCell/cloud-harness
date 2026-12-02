@@ -389,16 +389,15 @@ def tag_template(tags: dict[str, str]) -> str:
     return "{{ index (dict %s) .IMAGE_NAME }}" % table
 
 
-def buildx_command(image: str, dockerfile: str, build_args: dict[str, str], extra_tags=()) -> str:
+def buildx_command(image: str, dockerfile: str, build_args: dict[str, str]) -> str:
     """The shell command a custom skaffold artifact builds and pushes `image` with, from its
-    context directory: tagged `$IMAGE` (skaffold's tag), the extra tags and `$CH_BRANCH_TAG`
-    when set, with the image's registry cache."""
+    context directory: tagged `$IMAGE` (skaffold's tag) and `$CH_BRANCH_TAG` when set, with
+    the image's registry cache."""
     cache = f"{image}:{BUILD_CACHE_TAG}"
     parts = [
         "docker buildx build --push",
         f"--file {shlex.quote(dockerfile)}",
         '--tag "$IMAGE"',
-        *(f"--tag {shlex.quote(f'{image}:{tag}')}" for tag in extra_tags),
         f"${{{BRANCH_TAG_VARIABLE}:+--tag {image}:${BRANCH_TAG_VARIABLE}}}",
         # value from the environment: a different one on every run busts the layers using it
         "--build-arg NOCACHE",
@@ -460,7 +459,7 @@ class CHSkaffoldCI(CHValues):
         """Every image of the deployment with the tag it is deployed with, in skaffold's build
         output format (`skaffold test --build-artifacts`)."""
         project = self.project
-        entities = {**ci.build_entities(project), **ci.test_runner_images(project)}
+        entities = ci.build_entities(project)
         return {
             "builds": [
                 {"imageName": project.qualify(entity.image_name), "tag": project.qualify_image(entity)}
@@ -509,7 +508,7 @@ class CHSkaffoldCI(CHValues):
         path = (root / context.path).resolve().relative_to(root.resolve(), walk_up=True)
         return str(path), str(context.dockerfile.path)
 
-    def _artifact(self, entity, image: str, building: dict, extra_tags=()) -> dict:
+    def _artifact(self, entity, image: str, building: dict) -> dict:
         project = self.project
         context, dockerfile = self._context(entity)
         build_args = {}
@@ -526,7 +525,7 @@ class CHSkaffoldCI(CHValues):
         artifact = {
             "image": image,
             "context": context,
-            "custom": {"buildCommand": buildx_command(image, dockerfile, build_args, extra_tags)},
+            "custom": {"buildCommand": buildx_command(image, dockerfile, build_args)},
         }
         if requires:
             artifact["requires"] = requires
@@ -534,20 +533,18 @@ class CHSkaffoldCI(CHValues):
 
     def generate(self, image_env: dict[str, str], write_on_disk=True) -> dict:
         project = self.project
-        test_images = ci.test_runner_images(project)
+        # no test runner images: the GitHub workflows run the API/E2E tests with harness-test on the runner
         building = {
             name: entity
-            for name, entity in {**ci.build_entities(project), **test_images}.items()
+            for name, entity in ci.build_entities(project).items()
             if not ci.tag_exists(image_env, name)
         }
         tags = {}
         artifacts = []
-        for name, entity in building.items():
+        for entity in building.values():
             image = project.qualify(entity.image_name)
             tags[image] = ci.ImageReference.parse(project.qualify_image(entity)).tag
-            # the stage pipeline, which builds nothing, runs the tests in the `latest` test images
-            extra_tags = ("latest",) if name in test_images else ()
-            artifacts.append(self._artifact(entity, image, building, extra_tags))
+            artifacts.append(self._artifact(entity, image, building))
 
         plan = {
             "apiVersion": CI_API_VERSION,

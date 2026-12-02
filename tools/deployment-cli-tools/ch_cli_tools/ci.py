@@ -26,8 +26,6 @@ logger = logging.getLogger(__name__)
 
 FORCE_BUILD_ALL = "all"
 DOCKER_HUB_REGISTRY = "docker.io"
-TEST_IMAGE_API = "test-api"
-TEST_IMAGE_E2E = "test-e2e"
 
 PIPELINE_FILE_PREFIX = "ci"
 PIPELINE_FILE_SEPARATOR = "--"
@@ -308,17 +306,6 @@ def build_entities(project) -> dict:
     for name, dependency in project.all_build_dependencies(app_names).items():
         entities.setdefault(name, dependency)
     return entities
-
-
-def test_runner_images(project) -> dict:
-    """The test runner images (`test-api`, `test-e2e`) the tests of some involved app run in."""
-    users = {TEST_IMAGE_API: api_test_apps(project), TEST_IMAGE_E2E: e2e_test_apps(project)}
-    images = {}
-    for name, apps in users.items():
-        image = project.test_images.get(name)
-        if apps and image is not None and image.dockerfile.exists():
-            images[name] = image
-    return images
 
 
 def build_dependencies(project, entity) -> list:

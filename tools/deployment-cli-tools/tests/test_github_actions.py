@@ -162,14 +162,16 @@ def test_prepare_outputs_cover_every_image(tmp_path):
     outputs = wf["jobs"]["prepare"]["outputs"]
 
     assert list(outputs)[0] == "branch_tag", "template outputs come first"
-    names = [*ci.build_entities(project), *ci.test_runner_images(project)]
-    assert "cloudharness-base" in names and "test-api" in names
+    names = list(ci.build_entities(project))
+    assert "cloudharness-base" in names
     for name in names:
         variable = ci.tag_variable(name)
         assert outputs[variable] == "${{ steps.images.outputs.%s }}" % variable
         assert outputs[f"{variable}_EXISTS"] == "${{ steps.images.outputs.%s_EXISTS }}" % variable
     # instances share their parent's image but still get their variables
     assert "MYAPP_INST1_TAG" in outputs
+    # harness-test runs the API/E2E tests on the runner: no job needs a test runner image
+    assert not [output for output in outputs if output.startswith(("TEST_API_", "TEST_E2E_"))]
 
 
 def test_unit_tests_run_in_prepare_with_skaffold(tmp_path):
@@ -199,33 +201,29 @@ def test_api_and_e2e_test_jobs(tmp_path):
     # skaffold deploy waits for the rollout: the deployment must have succeeded
     assert "needs.deploy.result == 'success'" in api["if"]
     assert "!contains(needs.*.result, 'failure')" in api["if"]
-    step = _steps(api, "Run samples API tests")[0]
-    assert step["env"]["APP_URL"] == "https://www.${{ vars.DOMAIN }}/api"
-    assert step["env"]["CH_TEST_IMAGE"] == (
-        "${{ vars.REGISTRY }}/testprojectname/test-api:${{ needs.prepare.outputs.TEST_API_TAG }}"
-    )
-    assert "-e APP_URL" in step["run"]
-    assert '-v "$GITHUB_WORKSPACE/cloud-harness/applications/samples:/home/test"' in step["run"]
-    assert "/opt/cloudharness/resources/allvalues.yaml" in step["run"]
-    assert {"name": "cloudharness-deployment", "path": "deployment"} in [
-        s["with"] for s in api["steps"] if s.get("uses") == "actions/download-artifact@v4"
-    ], "the mounted values.yaml comes from the deployment artifact"
-    assert "-w /home/test" in step["run"]
-    commands = step["env"]["CH_TEST_COMMANDS"].splitlines()
-    assert "--pre-run cloudharness_test.apitest_init" in commands[1]
-    assert "--base-url https://www.${{ vars.DOMAIN }}/api" in commands[1]
-    assert commands[2] == "pytest -v test/api"
-
+    # harness-test runs the tests on the runner, as a developer runs them, against the chart prepare wrote
+    assert _steps(api, "Run the API tests")[0]["run"] == "harness-test cloud-harness . -i samples --api"
     e2e = jobs["tests-e2e-samples"]
     assert e2e["needs"] == ["prepare", "deploy"]
-    step = _steps(e2e, "Run samples E2E tests")[0]
-    assert step["env"]["APP_URL"] == "https://www.${{ vars.DOMAIN }}"
-    assert (
-        '-v "$GITHUB_WORKSPACE/cloud-harness/applications/samples/test/e2e:/home/test/__tests__/samples"'
-        in step["run"]
+    assert _steps(e2e, "Run the end to end tests")[0]["run"] == (
+        "harness-test cloud-harness . -i samples --e2e --headless"
     )
-    assert step["env"]["CH_TEST_COMMANDS"] == "set -e\nnpx puppeteer browsers install chrome\nyarn test\n"
-    assert "commands" not in e2e, "the prototype's commands key never reaches the workflow"
+    for job in (api, e2e):
+        names = [step.get("name") or step.get("uses") for step in job["steps"]]
+        assert names.index("Clone cloud-harness") < names.index("Install harness-test")
+        assert names.index("actions/download-artifact@v4") < names.index("Install harness-test")
+        assert {"name": "cloudharness-deployment", "path": "deployment"} in [
+            s["with"] for s in job["steps"] if s.get("uses") == "actions/download-artifact@v4"
+        ], "harness-test reads deployment/helm/values.yaml"
+        install = _steps(job, "Install harness-test")[0]["run"]
+        assert "bash cloud-harness/install.sh" in install
+        assert "-e cloud-harness/libraries/cloudharness-common -e cloud-harness/tools/cloudharness-test" in install
+        assert "--uploaded-prior-to=P7D" in install
+        # no test runner image: nothing to pull from the registry
+        assert not [s for s in job["steps"] if s.get("uses") == "docker/login-action@v3"]
+        assert "docker run" not in "".join(s.get("run", "") for s in job["steps"])
+    assert "actions/setup-node@v4" in [s.get("uses") for s in e2e["steps"]]
+    assert "actions/setup-node@v4" not in [s.get("uses") for s in api["steps"]]
 
 
 def test_no_api_e2e_jobs_when_not_enabled(tmp_path):
@@ -445,6 +443,7 @@ def test_paths_are_cwd_independent(tmp_path):
     for path in paths:
         assert not path.startswith("..") and "/../" not in path and not os.path.isabs(path), path
     assert "../cloud-harness" not in _step(prepare, "images")["run"]
+    assert "../cloud-harness" not in _steps(wf["jobs"]["tests-api-samples"], "Run the API tests")[0]["run"]
 
 
 def test_generate_writes_the_workflow_under_github_workflows(tmp_path):

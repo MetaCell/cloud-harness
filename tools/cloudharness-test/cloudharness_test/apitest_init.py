@@ -22,7 +22,7 @@ if "APP_URL" or "APP_SCHEMA_FILE" in os.environ:
     # First, attempt to load the local file if provided
     if app_schema:
         try:
-            schema = st.from_file(app_schema)
+            schema = st.from_path(app_schema)
             logging.info("Successfully loaded schema from local file: %s", app_schema)
         except st.exceptions.SchemaError:
             logging.exception("The local schema file %s cannot be loaded. Attempting loading from URL", app_schema)

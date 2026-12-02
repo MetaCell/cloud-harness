@@ -9,7 +9,8 @@ and deployment/skaffold-ci.yaml lists only the images whose tag is not in the
 registry yet, which the same job then builds with skaffold (`cloudharness.build`
 steps), in parallel and in dependency order, before `skaffold test` runs every
 app's unit tests. The `deploy` job runs `skaffold deploy` on the same file, which
-installs the helm chart and waits for its rollout. Like codefresh.yaml, the
+installs the helm chart and waits for its rollout. One job per app then runs its
+API or E2E tests with `harness-test`. Like codefresh.yaml, the
 workflow is generated once and committed, so everything only known at run time
 stays a `${{ ... }}` expression (vars, secrets, prepare outputs).
 
@@ -18,6 +19,9 @@ What differs from Codefresh, and shapes the template:
   file goes: `.github/workflows/ci--<pipeline>--<env>.yaml` in the project root
   (`harness-generate ci-cd`, see ci.pipeline_file_name).
 - Triggers (`on:`) are part of the file, hence of the per-environment template.
+- The API/E2E tests run with `harness-test` on the runner instead of in the
+  test-api/test-e2e images, which the workflow therefore never builds: the
+  same command a developer runs against a deployment.
 - Every job runs on a fresh runner: each one checks out what it needs, images
   travel between jobs through the registry, the helm chart travels as a
   workflow artifact. Building in `prepare` keeps the merged contexts
@@ -39,13 +43,17 @@ What differs from Codefresh, and shapes the template:
 Template mechanics (`github-template.yaml` + `github-template-<env>.yaml`, layered
 across cloud-harness and the project exactly like the Codefresh templates):
 - `jobs.tests-api` and `jobs.tests-e2e` are prototypes, expanded into one job
-  per app at their position; a `null` or missing prototype means that kind of
-  job is not generated. Inside a prototype `$CH_NAME`, `$CH_IMAGE` and
-  `$CH_TAG` stand for the app's image.
+  per app at their position (ci.api_test_apps, ci.e2e_test_apps); a `null` or
+  missing prototype means that kind of job is not generated. Inside a prototype
+  `$CH_NAME`, `$CH_IMAGE` and `$CH_TAG` stand for the app's image. Their steps,
+  all in the template, run `harness-test $PATHS -i $CH_NAME` on the runner, as
+  a developer runs it: against the chart prepare wrote (the
+  cloudharness-deployment artifact), so the tests read the configuration the
+  deployment was made with.
 - A string item in a `steps` list is a fragment the generator fills:
   `$CLONE_CLOUDHARNESS` (nothing in cloud-harness' own workflow, which tests
-  its checkout), `$GIT_CLONES`, `$BUILD_STEPS`, `$HELM_SECRETS_STEPS`,
-  `$TEST_STEPS` and `$KUBE_AUTH`. The steps of `$BUILD_STEPS` and
+  its checkout), `$GIT_CLONES`, `$BUILD_STEPS`, `$HELM_SECRETS_STEPS` and
+  `$KUBE_AUTH`. The steps of `$BUILD_STEPS` and
   `$KUBE_AUTH` come from the template's own `cloudharness.build` and
   `cloudharness.kube_auth` lists, so a project changes how images are built
   and unit-tested or how the cluster is reached in one place;
@@ -75,7 +83,6 @@ from pathlib import Path
 from ruamel.yaml.scalarstring import LiteralScalarString
 
 from . import ci
-from .ci import TEST_IMAGE_API, TEST_IMAGE_E2E
 from .model import CHValues, register_file
 from .utils import GeneratedYAML, dict_merge, pipeline_relative_path  # type: ignore
 
@@ -94,7 +101,6 @@ FRAGMENT_GIT_CLONES = "$GIT_CLONES"
 FRAGMENT_CLONE_CLOUDHARNESS = "$CLONE_CLOUDHARNESS"
 FRAGMENT_BUILD = "$BUILD_STEPS"
 FRAGMENT_HELM_SECRETS = "$HELM_SECRETS_STEPS"
-FRAGMENT_TEST = "$TEST_STEPS"
 FRAGMENT_KUBE_AUTH = "$KUBE_AUTH"
 
 SETTINGS_KEY = "cloudharness"  # generator-only template section, stripped from the workflow
@@ -104,9 +110,6 @@ SETTING_PROMOTE = "promote"
 PROMOTE_SUFFIX = "promote"  # ci--<pipeline>--promote.yaml
 
 STEP_IMAGES = "images"  # prepare step appending deployment/.env to $GITHUB_OUTPUT
-
-TEST_HOME = "/home/test"
-DEFAULT_E2E_COMMANDS = ("npx puppeteer browsers install chrome", "yarn test")
 
 _INVALID_JOB_ID_CHARS = re.compile(r"[^A-Za-z0-9_-]")
 _INVALID_SECRET_CHARS = re.compile(r"[^A-Z0-9_]")
@@ -452,82 +455,29 @@ class CHGithubActions(CHValues):
             lines.append(f"printf '%s' \"${secret}\" > \"$secrets_dir/{value.file_name}\"")
         return [{"name": "Write the secret values", "env": env, "run": "\n".join(lines) + "\n"}]
 
-    def _docker_run_step(self, name, image, commands, env=None, volumes=(), workdir=None):
-        env = dict(env or {})
-        parts = ["docker run --rm"]
-        parts += [f"-e {key}" for key in env]
-        parts += [f'-v "{volume}"' for volume in volumes]
-        if workdir:
-            parts.append(f"-w {workdir}")
-        parts.append('"$CH_TEST_IMAGE" sh -c "$CH_TEST_COMMANDS"')
-        env["CH_TEST_IMAGE"] = image
-        env["CH_TEST_COMMANDS"] = "\n".join(["set -e", *commands]) + "\n"
-        return {"name": name, "env": env, "run": " \\\n  ".join(parts)}
-
     # --- expanded jobs ---
 
-    def _prototype(self, prototype, name, image_name):
-        job = copy.deepcopy(prototype)
-        job.pop("commands", None)
-        return substitute_vars(
-            job,
+    def _test_job(self, prototype, app, title, fragments):
+        """One app's job from a test prototype, whose steps call harness-test for `$CH_NAME`."""
+        job = substitute_vars(
+            copy.deepcopy(prototype),
             {
-                "CH_NAME": name,
-                "CH_IMAGE": self.qualify(image_name),
-                "CH_TAG": tag_output(name),
+                "CH_NAME": app.name,
+                "CH_IMAGE": self.qualify(app.image_name),
+                "CH_TAG": tag_output(app.name),
             },
         )
-
-    def _test_image_reference(self, name) -> str | None:
-        test_image = self.project.test_images.get(name)
-        if test_image is None or not test_image.dockerfile.exists():
-            return None
-        return f"{self.qualify(test_image.image_name)}:{tag_output(name)}"
-
-    def _api_test_job(self, prototype, app, fragments):
-        url = ci.api_test_url(app, "${{ vars.DOMAIN }}")
-        image = self._test_image_reference(TEST_IMAGE_API)
-        if url is None or image is None:
-            return None
-        job = self._prototype(prototype, app.name, app.image_name)
-        job["name"] = f"API tests {app.name}"
-        app_path = self._pipeline_path(app.path)
-        test_step = self._docker_run_step(
-            f"Run {app.name} API tests",
-            image,
-            ci.api_test_commands(app, url),
-            env=ci.test_environment(app, url),
-            volumes=[
-                f"$GITHUB_WORKSPACE/{app_path}:{TEST_HOME}",
-                "$GITHUB_WORKSPACE/deployment/helm/values.yaml:/opt/cloudharness/resources/allvalues.yaml",
-            ],
-            workdir=TEST_HOME,
-        )
-        job["steps"] = expand_steps(job.get("steps"), {**fragments, FRAGMENT_TEST: [test_step]})
-        return job
-
-    def _e2e_test_job(self, prototype, app, fragments):
-        image = self._test_image_reference(TEST_IMAGE_E2E)
-        if image is None:
-            return None
-        url = ci.app_domain(app, "${{ vars.DOMAIN }}")
-        job = self._prototype(prototype, app.name, app.image_name)
-        job["name"] = f"E2E tests {app.name}"
-        app_path = self._pipeline_path(app.path)
-        test_step = self._docker_run_step(
-            f"Run {app.name} E2E tests",
-            image,
-            list(prototype.get("commands") or DEFAULT_E2E_COMMANDS),
-            env=ci.test_environment(app, url),
-            volumes=[f"$GITHUB_WORKSPACE/{app_path}/test/e2e:{TEST_HOME}/__tests__/{app.name}"],
-            workdir=TEST_HOME,
-        )
-        job["steps"] = expand_steps(job.get("steps"), {**fragments, FRAGMENT_TEST: [test_step]})
+        job["name"] = f"{title} {app.name}"
+        job["steps"] = expand_steps(job.get("steps"), fragments)
         return job
 
     def _prepare_outputs(self) -> dict[str, str]:
+        """Every image's tag, for the jobs after prepare - but the test runner images': harness-test runs
+        the API/E2E tests on the runner."""
         outputs = {}
         for name in ci.image_tag_names(self.project):
+            if name in self.project.test_images:
+                continue
             variable = ci.tag_variable(name)
             for key in (variable, f"{variable}_EXISTS"):
                 outputs[key] = "${{ steps.%s.outputs.%s }}" % (STEP_IMAGES, key)
@@ -554,7 +504,6 @@ class CHGithubActions(CHValues):
             FRAGMENT_CLONE_CLOUDHARNESS: self._cloudharness_clone_steps(),
             FRAGMENT_BUILD: build_steps,
             FRAGMENT_HELM_SECRETS: self._helm_secrets_steps(),
-            FRAGMENT_TEST: [],
             FRAGMENT_KUBE_AUTH: list(settings.get(SETTING_KUBE_AUTH) or []),
         }
 
@@ -569,8 +518,6 @@ class CHGithubActions(CHValues):
             ids = []
             for item in items:
                 expanded_id, job = make(item)
-                if job is None:
-                    continue
                 result[expanded_id] = job
                 ids.append(expanded_id)
             expansions[key] = ids
@@ -582,13 +529,13 @@ class CHGithubActions(CHValues):
                 expand(
                     key,
                     api_apps,
-                    lambda app: (api_ids[app.name], self._api_test_job(job, app, fragments)),
+                    lambda app: (api_ids[app.name], self._test_job(job, app, "API tests", fragments)),
                 )
             elif key == JOB_E2E_TESTS:
                 expand(
                     key,
                     e2e_apps,
-                    lambda app: (e2e_ids[app.name], self._e2e_test_job(job, app, fragments)),
+                    lambda app: (e2e_ids[app.name], self._test_job(job, app, "E2E tests", fragments)),
                 )
             elif key.startswith(overlay_prefixes):
                 # an overlay for an app that is not part of this deployment

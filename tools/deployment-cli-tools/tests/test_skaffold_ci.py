@@ -30,7 +30,7 @@ def _project(tmp_path, include, tag=None):
 
 
 def _names(project):
-    return [*ci.build_entities(project), *ci.test_runner_images(project)]
+    return list(ci.build_entities(project))
 
 
 def _existing(project, *missing):
@@ -85,7 +85,7 @@ def test_build_command(tmp_path):
     assert command.endswith(
         " --cache-to type=registry,ref=reg/testprojectname/myapp:buildcache,mode=max ."
     )
-    assert ":latest" not in command, "only the test runner images are tagged latest"
+    assert ":latest" not in command
 
 
 def test_contexts_are_relative_to_the_project_root(tmp_path):
@@ -102,24 +102,16 @@ def test_contexts_are_relative_to_the_project_root(tmp_path):
     # the project overrides cloud-harness' base image: built from the context merged across layers
     assert context("cloudharness-base") == (RESOURCES / ".overrides" / "cloudharness-base").resolve()
     assert artifacts["reg/testprojectname/myapp"]["context"] == "applications/myapp"
-    # test-api COPYs cloud-harness' libraries and tools: it builds from the root of its layer
-    assert context("test-api") == CLOUDHARNESS_ROOT.resolve()
-    assert "--file test/test-api/Dockerfile " in artifacts["reg/testprojectname/test-api"]["custom"]["buildCommand"]
-    assert context("test-e2e") == (CLOUDHARNESS_ROOT / "test" / "test-e2e").resolve()
 
 
-def test_test_runner_images_get_the_latest_tag(tmp_path):
+def test_no_test_runner_images(tmp_path):
+    # samples has API and E2E tests, which harness-test runs on the runner: test-api/test-e2e are never built
     project = _project(tmp_path, ["samples"], tag="1")
     artifacts = _artifacts(project.skaffold_ci.generate({}, write_on_disk=False))
-    for name in ("test-api", "test-e2e"):
-        command = artifacts[f"reg/testprojectname/{name}"]["custom"]["buildCommand"]
-        assert f"--tag reg/testprojectname/{name}:latest" in command
-    assert '"reg/testprojectname/test-api" "1"' in tag_template({"reg/testprojectname/test-api": "1"})
-
-    # no app runs API/E2E tests: no test runner image
-    project = _project(tmp_path, ["myapp"], tag="1")
-    artifacts = _artifacts(project.skaffold_ci.generate({}, write_on_disk=False))
+    assert "reg/testprojectname/sampleapp" in artifacts
     assert not [image for image in artifacts if "/test-" in image]
+    assert not [build for build in project.skaffold_ci.images()["builds"] if "/test-" in build["imageName"]]
+    assert '"reg/testprojectname/sampleapp" "1"' in tag_template({"reg/testprojectname/sampleapp": "1"})
 
 
 def test_nothing_to_build(tmp_path):
@@ -145,8 +137,7 @@ def test_unit_tests_cover_every_app(tmp_path):
     assert images["reg/testprojectname/myapp"] == project.qualify_image(project["myapp"])
     assert set(tests) <= set(images)
     assert set(images) == {
-        project.qualify(entity.image_name)
-        for entity in {**ci.build_entities(project), **ci.test_runner_images(project)}.values()
+        project.qualify(entity.image_name) for entity in ci.build_entities(project).values()
     }
 
 
@@ -219,10 +210,10 @@ def test_shell_words(tmp_path):
         )
         return result.stdout.splitlines()
 
-    build = buildx_command("reg/x", "my dir/Dockerfile", {"A": "b c", "B": "$HOME"}, ("latest",))
+    build = buildx_command("reg/x", "my dir/Dockerfile", {"A": "b c", "B": "$HOME"})
     args = words(build, CH_BRANCH_TAG="feature-1")
     assert args[:5] == ["buildx", "build", "--push", "--file", "my dir/Dockerfile"]
-    assert args[5:11] == ["--tag", "reg/x:h1", "--tag", "reg/x:latest", "--tag", "reg/x:feature-1"]
+    assert args[5:9] == ["--tag", "reg/x:h1", "--tag", "reg/x:feature-1"]
     assert "A=b c" in args and "B=$HOME" in args, "build args are passed literally"
     assert args[-1] == "."
     assert "reg/x:feature-1" not in words(build), "no branch tag outside CI"

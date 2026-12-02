@@ -8,4 +8,5 @@ pyparsing
 -e ../../libraries/cloudharness-utils
 -e ../../libraries/client/cloudharness_cli
 -e ../../libraries/cloudharness-common
+-e ../deployment-cli-tools
 -e .

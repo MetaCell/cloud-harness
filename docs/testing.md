@@ -179,6 +179,9 @@ after the deployment is established, tests for each application are executed in 
 The suggested usage for the test pipeline is to trigger the tests on pull requests and
 integrate the results on Github (or equivalent) PRs.
 
+The GitHub Actions pipelines run each application's tests with `harness-test` (see below), the
+same way they run on a developer's machine; the Codefresh pipelines run them in the `test-api` and `test-e2e` images.
+
 > Note: To regenerate the test pipeline, run `harness-generate ci-cd ... -e test`.
 
 ## Run API and E2E tests tests manually

@@ -40,45 +40,48 @@ if __name__ == "__main__":
     parser.add_argument('-e', '--e2e', dest='run_e2e', action="store_const", default=None, const=True,
                         help=f'Run only end to end tests (default: run both api and end to end tests')
     parser.add_argument('-a', '--api', dest='run_api', action="store_const", default=None, const=True,
-                        help=f'Run only end to end tests (default: run both api and end to end tests')
+                        help=f'Run only api tests (default: run both api and end to end tests')
 
     parser.add_argument('-hl', '--headless', dest='headless', action="store_true", default=False,
                         help=f'Run headless end to end tests')
-    args, unknown = parser.parse_known_args(sys.argv[1:])
+    # unknown arguments fail the run: a mistyped invocation must not pass for a successful test run
+    args = parser.parse_args(sys.argv[1:])
 
     root_paths = [os.path.join(os.getcwd(), path) for path in args.paths]
 
-    if unknown:
-        print('There are unknown args. Make sure to call the script with the accepted args. Try --help')
-        print(f'unknown: {unknown}')
-    else:
-        helm_values_path = os.path.join(HELM_DIR, 'values.yaml')
-        if not os.path.exists(helm_values_path):
-            logging.error(
-                "Could not find helm installation. Have you run harness-deployment already?")
-            sys.exit(1)
-        os.environ["CH_VALUES_PATH"] = os.path.abspath(helm_values_path)
+    helm_values_path = os.path.join(args.helm_chart_path, 'values.yaml')
+    if not os.path.exists(helm_values_path):
+        logging.error(
+            "Could not find helm installation. Have you run harness-deployment already?")
+        sys.exit(1)
+    os.environ["CH_VALUES_PATH"] = os.path.abspath(helm_values_path)
 
-        with open(helm_values_path) as f:
-            helm_values_raw = yaml.load(f)
+    with open(helm_values_path) as f:
+        helm_values_raw = yaml.load(f)
 
-        if args.domain:
-            helm_values_raw["domain"] = args.domain
-            with open(helm_values_path, 'w') as f:
-                yaml.dump(helm_values_raw, f)
+    if args.domain:
+        helm_values_raw["domain"] = args.domain
+        with open(helm_values_path, 'w') as f:
+            yaml.dump(helm_values_raw, f)
 
-        helm_values = HarnessMainConfig.from_dict(helm_values_raw)
-        base_domain = args.domain or helm_values.domain
+    helm_values = HarnessMainConfig.from_dict(helm_values_raw)
+    base_domain = args.domain or helm_values.domain
 
-        logging.info("Base domain is %s", base_domain)
-        from cloudharness.utils.config import CloudharnessConfig
-        CloudharnessConfig.allvalues["domain"] = base_domain
-        if not url_check(f"http{'s' if helm_values.tls else ''}://{base_domain}"):
-            logging.error(
-                "Base domain unreachable. Is your deployment up and running? If yes, check your DNS/hosts settings.")
+    included_applications = args.include
+    deployed = {app.harness.name for app in helm_values.apps.values() if app.harness}
+    missing = sorted(set(included_applications) - deployed)
+    if missing:
+        logging.error("Not part of the deployment in %s: %s", args.helm_chart_path, ", ".join(missing))
+        sys.exit(1)
 
-        included_applications = args.include
-        if args.run_api == True or args.run_e2e is None:
-            run_api_tests(root_paths, helm_values, base_domain, included_applications)
-        if args.run_e2e == True or args.run_api is None:
-            run_e2e_tests(root_paths, helm_values, base_domain, included_applications, args.headless)
+    logging.info("Base domain is %s", base_domain)
+    from cloudharness.utils.config import CloudharnessConfig
+    CloudharnessConfig.allvalues["domain"] = base_domain
+    if not url_check(f"http{'s' if helm_values.tls else ''}://{base_domain}"):
+        logging.error(
+            "Base domain unreachable. Is your deployment up and running? If yes, check your DNS/hosts settings.")
+
+    if args.run_api == True or args.run_e2e is None:
+        run_api_tests(root_paths, helm_values, base_domain, included_applications)
+    if args.run_e2e == True or args.run_api is None:
+        run_e2e_tests(root_paths, helm_values, base_domain, included_applications, args.headless)

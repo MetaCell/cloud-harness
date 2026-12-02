@@ -1,18 +1,12 @@
 import os
-from os.path import dirname as dn
 import logging
 import subprocess
-
-from ch_cli_tools.configuration.preprocessing import get_build_paths
-
 
 from cloudharness_model.models import HarnessMainConfig, ApiTestsConfig, ApplicationHarnessConfig
 from cloudharness_utils.testing.util import get_app_environment
 from cloudharness_utils.testing.api import get_api_filename, get_urls_from_api_file, get_schemathesis_command
 
-from ruamel.yaml import YAML
-
-yaml = YAML(typ='safe')
+from cloudharness_test.helpers import app_directories
 
 
 def run_api_tests(root_paths, helm_values: HarnessMainConfig, base_domain, included_applications=[]):
@@ -21,8 +15,7 @@ def run_api_tests(root_paths, helm_values: HarnessMainConfig, base_domain, inclu
 
     See also https://schemathesis.readthedocs.io/en/stable/cli.html#schemathesis-run
     """
-    artifacts = get_build_paths(
-        helm_values=helm_values, root_paths=root_paths)
+    app_dirs = app_directories(root_paths)
 
     failed = False
     for appkey in helm_values.apps:
@@ -33,13 +26,20 @@ def run_api_tests(root_paths, helm_values: HarnessMainConfig, base_domain, inclu
         if included_applications and appname not in included_applications:
             continue
 
-        app_dir = artifacts[helm_values.apps[appkey].harness.name]
         api_config: ApiTestsConfig = app_config.test.api
 
         if not api_config.enabled:
             continue
 
+        app_dir = app_dirs.get(appname)
+        if app_dir is None:
+            logging.info("Skipping API tests for %s: no application directory (an application instance?)", appname)
+            continue
+
         api_filename = get_api_filename(app_dir)
+        if not os.path.exists(api_filename):
+            logging.warning("Application %s has API tests enabled but no API specification at %s", appname, api_filename)
+            continue
 
         if not app_config.domain and not app_config.subdomain:
             logging.warning(
@@ -48,9 +48,6 @@ def run_api_tests(root_paths, helm_values: HarnessMainConfig, base_domain, inclu
 
         server_urls = get_urls_from_api_file(api_filename)
         for app_domain in server_urls:
-            if not os.path.exists(api_filename):
-                continue
-
             if "http" not in app_domain:
                 app_domain = f"http{'s' if helm_values.tls else ''}://" +\
                     (app_config.domain or f"{app_config.subdomain}.{base_domain}{app_domain}")
@@ -59,13 +56,8 @@ def run_api_tests(root_paths, helm_values: HarnessMainConfig, base_domain, inclu
                 "Running api tests for application %s on domain %s", appname, app_domain)
 
             app_env = get_app_environment(app_config, app_domain)
-
-            schema_file = f"applications/{app_config.name}/api/openapi.yaml"
-
-            for path in root_paths:
-                # use local schema if available to simplify test development
-                if os.path.exists(os.path.join(path, schema_file)):
-                    app_env["APP_SCHEMA_FILE"] = os.path.abspath(schema_file)
+            # the local schema, so that tweaking it while developing the tests needs no deployment
+            app_env["APP_SCHEMA_FILE"] = os.path.abspath(api_filename)
 
             if api_config.autotest:
                 logging.info("Running auto api tests")
