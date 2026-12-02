@@ -124,7 +124,7 @@ steps:
   publish:
     type: parallel
     stage: publish
-    steps: REPLACE_ME
+    steps: {}
     when:
       condition:
         all:
