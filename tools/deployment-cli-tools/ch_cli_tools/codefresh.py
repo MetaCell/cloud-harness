@@ -81,7 +81,8 @@ CHCodefresh.generate() algorithm:
    parallel container is pruned, matching legacy's own "remove useless
    steps" filter; surviving parallel containers get their inner steps
    key-sorted for a stable diff; if the template declares a `stages` list,
-   the whole step dict is finally re-ordered to match it.
+   the whole step dict is finally re-ordered to match it. The top-level keys
+   are emitted as version, stages, steps, whatever order the layers merged in.
 10. Every image reference emitted anywhere (build/publish/test/task args)
     uses the literal `${{REGISTRY}}` pipeline-variable placeholder
     (CHCodefresh.qualify), never a concretely resolved registry string - see
@@ -119,6 +120,8 @@ KEY_E2E_TESTS = "tests_e2e"
 KEY_PREPARE_DEPLOYMENT = "prepare_deployment"
 KEY_PUBLISH = "publish"
 KEY_DEPLOYMENT = "deployment"
+
+_TOP_LEVEL_KEY_ORDER = ("version", "stages", "steps")
 
 _INVALID_STEP_KEY_CHARS = re.compile(r"[^a-zA-Z0-9_]")
 
@@ -644,6 +647,16 @@ class CHCodefresh(CHValues):
 
         return dict(sorted(steps.items(), key=stage_key))
 
+    def _order_top_level_keys(self, pipeline: dict) -> dict:
+        """version and stages first, then steps, then anything else in merge order.
+
+        Templates merge in env order, so a layer that only contributes steps
+        (e.g. a per-env template with a couple of extra steps) would otherwise
+        push version and stages below them.
+        """
+        head = {key: pipeline[key] for key in _TOP_LEVEL_KEY_ORDER if key in pipeline}
+        return {**head, **pipeline}
+
     def generate(self, write_on_disk=True, output_path=None):
         project = self.project
 
@@ -734,6 +747,7 @@ class CHCodefresh(CHValues):
         if stages:
             steps = self._order_steps_by_stage(steps, stages)
         base["steps"] = steps
+        base = self._order_top_level_keys(base)
 
         if write_on_disk:
             self.write(base, output_path=output_path)
