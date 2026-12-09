@@ -100,3 +100,15 @@ def test_order_steps_by_stage(tmp_path):
     assert step_names.index("no_stage_step") == len(step_names) - 1, (
         "steps without a stage go to the end"
     )
+
+
+def test_order_top_level_keys(tmp_path):
+    """version and stages come before steps even when a steps-only env template merged first."""
+    codefresh = minimal_project(tmp_path).codefresh
+
+    pipeline = {"steps": {"a": {}}, "hooks": {}, "version": "1.0", "stages": ["build"]}
+
+    result = codefresh._order_top_level_keys(pipeline)
+
+    assert list(result) == ["version", "stages", "steps", "hooks"]
+    assert result == pipeline
