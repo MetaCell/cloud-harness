@@ -180,6 +180,38 @@ spec:
           {{- end }}
     secretName: {{ printf "tls-secret-%s" $appIngressName }}
       {{- end }}
+      {{- if and (eq $.Values.ingress.ingressClass "traefik") $mainapp $app.harness.name (eq $app.harness.name $mainapp) (eq $app.harness.subdomain "www") }}
+---
+{{- /* Answers the bare domain with a redirect to www, as nginx's from-to-www-redirect does. The
+      main Ingress's certificate already lists the bare domain, so this one reuses its secret and
+      carries no cert-manager annotation: a second Certificate would fight over the same secret. */}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ printf "%s-www-redirect" $appIngressName | quote }}
+  annotations:
+    kubernetes.io/ingress.class: {{ $.Values.ingress.ingressClass }} # Deprecated by Kubernetes, however still required for GKE
+    traefik.ingress.kubernetes.io/router.middlewares: {{ printf "%s-ch-www-redirect@kubernetescrd" $.Values.namespace }}
+spec:
+  ingressClassName: {{ $.Values.ingress.ingressClass }}
+  rules:
+  - host: {{ $domain | quote }}
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: {{ $app.harness.service.name | quote }}
+            port:
+              number: {{ $app.harness.service.port | default 80 }}
+        {{- if $tls }}
+  tls:
+  - hosts:
+      - {{ $domain | quote }}
+    secretName: {{ printf "tls-secret-%s" $appIngressName }}
+        {{- end }}
+      {{- end }}
       {{- if $app.harness.use_services }}
 ---
 apiVersion: networking.k8s.io/v1
