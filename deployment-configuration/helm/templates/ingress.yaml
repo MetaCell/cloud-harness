@@ -232,6 +232,10 @@ metadata:
     nginx.ingress.kubernetes.io/use-forwarded-headers: {{ $.Values.proxy.forwardedHeaders | quote }}
     {{- else if eq $.Values.ingress.ingressClass "traefik" }}
     traefik.ingress.kubernetes.io/router.pathmatcher: "PathRegexp"
+    {{- /* As on ingress-nginx, where the longer regex location won: with strictPrefixMatching a
+          white-listed Prefix path such as /proxy/<service> builds a longer rule than these, and
+          Traefik's default priority (the rule's length) would send the requests to the app. */}}
+    traefik.ingress.kubernetes.io/router.priority: "1000"
     traefik.ingress.kubernetes.io/router.middlewares: {{ printf "%s-ch-proxy-rewrite@kubernetescrd,%s-ch-body-size@kubernetescrd" $.Values.namespace $.Values.namespace }}{{ if and $tls $.Values.ingress.ssl_redirect }},{{ printf "%s-ch-ssl-redirect@kubernetescrd" $.Values.namespace }}{{ end }}
     {{- end }}
     {{- with $.Values.ingress.annotations }}
