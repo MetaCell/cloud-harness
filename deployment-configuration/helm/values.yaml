@@ -35,8 +35,9 @@ ingress:
   enabled: true
   # -- K8s Name of ingress.
   name: cloudharness-ingress
-  # -- The ingress class to use (e.g. "nginx", "traefik").
-  ingressClass: nginx
+  # -- The ingress class to use: "traefik" (Traefik v3.8+ with its CRDs, as the templates create
+  # Traefik Middlewares) or "nginx" (ingress-nginx).
+  ingressClass: traefik
   # -- Additional custom annotations to add to the Ingress resource.
   annotations: {}
   # -- Enables/disables SSL redirect.

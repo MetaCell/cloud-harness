@@ -260,7 +260,7 @@ ingress:
     solvers:
       - http01:
           ingress:
-            class: nginx
+            class: traefik
       - dns01:
           cloudflare:
             apiTokenSecretRef: { name: cloudflare-api-token, key: api-token }
