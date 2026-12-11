@@ -182,7 +182,10 @@ def test_create_skaffold_configuration(tmp_path):
     myapp_test = next(
         t for t in sk["test"] if t["image"] == "reg/testprojectname/myapp"
     )
-    assert len(myapp_test["custom"]) == 2
+    # The commands share one container, so what one sets up is there for the next.
+    assert myapp_test["custom"] == [
+        {"command": """docker run --rm $IMAGE sh -c 'tox && echo "hello"'"""}
+    ]
 
     flags = sk["deploy"]["helm"]["flags"]
     assert "--timeout=10m" in flags["install"]

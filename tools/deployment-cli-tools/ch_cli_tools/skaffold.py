@@ -65,6 +65,7 @@ CHSkaffold.generate() algorithm:
    overrides.
 """
 
+import shlex
 from functools import lru_cache
 from pathlib import Path
 
@@ -229,9 +230,14 @@ class CHSkaffold(CHValues):
         commands = app.test.unit.commands
         if not commands:
             return None
+        # All the commands run in one container, in order, stopping at the
+        # first that fails, as the Codefresh unit-test step runs them: with a
+        # container per command, what one sets up (e.g. installing the test
+        # requirements) is gone before the next one runs.
+        script = " && ".join(commands)
         return {
             "image": self.qualify(app.image_name),
-            "custom": [{"command": f"docker run $IMAGE {cmd}"} for cmd in commands],
+            "custom": [{"command": f"docker run --rm $IMAGE sh -c {shlex.quote(script)}"}],
         }
 
     def _collect_app_and_task_artifacts(self):
