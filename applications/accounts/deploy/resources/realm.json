@@ -15,6 +15,9 @@
         "organizationsEnabled": {{ .Values.apps.accounts.realm.organizationsEnabled | default false }},
         "duplicateEmailsAllowed": false,
         "resetPasswordAllowed": true,
+        "bruteForceProtected": true,
+        "permanentLockout": false,
+        "failureFactor": 10,
         "editUsernameAllowed": {{ .Values.apps.accounts.editUsernameAllowed }},
         {{- include "deploy_accounts_utils.events" (dict "app" .Values.apps.accounts) | indent 8 -}}
         {{- include "deploy_accounts_utils.identity_providers" (dict "app" .Values.apps.accounts) | indent 8 -}}
