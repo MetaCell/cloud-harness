@@ -377,3 +377,51 @@ kubectl -n ch create secret tls tls-secret-myapp \
 
 For local or development deployments, set `tls: false` at the root of the
 values file. This is what `harness-deployment ... -dtls -l` does for you.
+
+## Moving from ingress-nginx to Traefik without downtime
+
+A deployment's Ingresses have one class. Once they switch from `nginx` to `traefik`, ingress-nginx
+stops serving them, but clients whose DNS still resolves to ingress-nginx keep reaching it until
+their DNS caches expire. The bridge covers that window: ingress-nginx forwards every host of the
+deployment to Traefik instead of answering 404.
+
+```yaml
+ingress:
+  ingressClass: traefik
+  bridge:
+    enabled: true
+```
+
+With the bridge on, each application gets a second Ingress, `<app>-bridge`, of class `nginx`. It
+lists the application's hosts on the application's own TLS secret and sends every path to
+`ingress.bridge.host`. Deploy with the bridge first, then move the DNS records to Traefik at any
+time. Turn it off once no client reaches ingress-nginx anymore.
+
+`ingress.bridge.host` must be a dedicated, in-cluster entry point of Traefik:
+
+- **Plain HTTP, trusting forwarded headers from the cluster's pods.** ingress-nginx terminates TLS
+  and passes the client address and scheme in `X-Forwarded-For` and `X-Forwarded-Proto`. Without
+  that trust, Traefik sees plain HTTP and redirects to HTTPS forever.
+- **Not `web` or `websecure`, if Traefik's ingress-nginx provider is enabled.** That provider serves
+  nginx-class Ingresses on those two entry points, the bridge included, so Traefik would forward
+  the bridge to itself in a loop.
+
+With the Traefik Helm chart:
+
+```yaml
+ports:
+  bridge:
+    port: 8880
+    protocol: TCP
+    expose:
+      default: false
+      bridge: true
+    exposedPort: 80
+    forwardedHeaders:
+      trustedIPs: ["10.0.0.0/8"]   # the cluster's pod range
+service:
+  additionalServices:
+    bridge:           # Service traefik-bridge, the default of ingress.bridge.host
+      spec:
+        type: ClusterIP
+```

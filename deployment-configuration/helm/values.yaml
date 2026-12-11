@@ -42,6 +42,21 @@ ingress:
   annotations: {}
   # -- Enables/disables SSL redirect.
   ssl_redirect: true
+  # Migration aid for moving to `ingressClass` from another ingress controller without downtime.
+  # Clients whose DNS still resolves to the previous controller keep reaching it; with the bridge
+  # it forwards every host of the deployment to the current controller instead of answering 404.
+  # Turn it off once no client reaches the previous controller anymore.
+  bridge:
+    # -- Creates one bridge Ingress per application, of class `bridge.ingressClass`.
+    enabled: false
+    # -- Ingress class of the previous controller. Only "nginx" (ingress-nginx) is supported.
+    ingressClass: nginx
+    # -- In-cluster address of the current controller that the previous one forwards to, over
+    # plain HTTP. It must trust the previous controller's X-Forwarded-* headers, and must not
+    # serve Ingresses of `bridge.ingressClass` itself (see docs/ingress-domains-proxies.md).
+    host: traefik-bridge.traefik.svc.cluster.local
+    # -- Port of `bridge.host`.
+    port: 80
   letsencrypt:
     # -- Whether to provision a cert-manager ACME Issuer for Let's Encrypt. Set to
     # false to use externally provided TLS certificates (e.g. ACM/ALB, commercial
