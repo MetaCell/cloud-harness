@@ -392,12 +392,22 @@ ingress:
     enabled: true
 ```
 
-With the bridge on, each application gets a second Ingress, `<app>-bridge`, of class `nginx`. It
-lists the application's hosts on the application's own TLS secret and sends every path to
-`ingress.bridge.host`. Deploy with the bridge first, then move the DNS records to Traefik at any
-time. Turn it off once no client reaches ingress-nginx anymore.
+`enabled` only allows the bridge. At each deployment the chart looks up two Services on the cluster
+(Helm `lookup`) and deploys the bridge while both exist:
 
-`ingress.bridge.host` must be a dedicated, in-cluster entry point of Traefik:
+- `ingress.bridge.from` (default `ingress-nginx/ingress-nginx-controller`): ingress-nginx is still
+  installed. The first deployment after it is uninstalled drops the bridge.
+- `ingress.bridge.to` (default `traefik/traefik-bridge`): the address the bridge forwards to.
+
+So nothing changes per environment: deploy with the new class, then move the DNS records to Traefik
+at any time, before or after. The deployer needs `get` on Services in those two namespaces.
+`helm template` has no cluster to look at and renders no bridge; `helm template --dry-run=server` does.
+
+Each application gets a second Ingress, `<app>-bridge`, of class `nginx`. It lists the application's
+hosts on the application's own TLS secret and sends every path to `ingress.bridge.to`. Bridge objects
+carry the label `app.kubernetes.io/component: ingress-bridge`.
+
+`ingress.bridge.to` must be a dedicated, in-cluster entry point of Traefik:
 
 - **Plain HTTP, trusting forwarded headers from the cluster's pods.** ingress-nginx terminates TLS
   and passes the client address and scheme in `X-Forwarded-For` and `X-Forwarded-Proto`. Without
@@ -421,7 +431,7 @@ ports:
       trustedIPs: ["10.0.0.0/8"]   # the cluster's pod range
 service:
   additionalServices:
-    bridge:           # Service traefik-bridge, the default of ingress.bridge.host
+    bridge:           # Service traefik-bridge, the default of ingress.bridge.to
       spec:
         type: ClusterIP
 ```
