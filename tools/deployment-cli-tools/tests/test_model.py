@@ -14,6 +14,7 @@ import pytest
 from conftest import (
     CLOUDHARNESS_ROOT,
     RESOURCES,
+    STUB_LOCAL_IP,
     WRONG_DEPENDENCIES,
     chain,
     minimal_project,
@@ -33,7 +34,7 @@ from ch_cli_tools.model import (
     ValuesValidationError,
 )
 from ch_cli_tools.skaffold import CHSkaffold
-from ch_cli_tools.utils import content_hash, own_dockerfile_path
+from ch_cli_tools.utils import content_hash, own_dockerfile_path, yaml
 
 
 @pytest.fixture(scope="module")
@@ -938,6 +939,55 @@ def test_registry_merges_project_fields_and_clears_secret_when_local(tmp_path):
     assert values.registry.name == "myregistry"
     assert values.registry.secret is None
     assert values.registry.additional_properties.get("pullPolicy") == "Always"
+
+
+def _local_ip_project(tmp_path, **config_kwargs):
+    write_tree_from_yaml(
+        tmp_path,
+        """
+        deployment-configuration:
+          values-template.yaml: |
+            name: testproj
+            mainapp: myapp
+        applications:
+          myapp:
+            Dockerfile: |
+              FROM scratch
+    """,
+    )
+    return CHProject(tmp_path, config=CHDeployConfig(**config_kwargs))
+
+
+def test_local_deployment_sets_local_ip(tmp_path):
+    values = _local_ip_project(tmp_path, local=True).build_final_helm_values(write_on_disk=False)
+
+    assert values.local is True
+    assert values.to_dict()["localIp"] == STUB_LOCAL_IP
+
+
+def test_local_ip_is_written_to_values_yaml(tmp_path):
+    out = tmp_path / "deployment"
+    _local_ip_project(tmp_path, local=True, output_path=str(out)).build_final_helm_values()
+
+    written = yaml.load((out / "helm" / "values.yaml").read_text())
+    assert written["localIp"] == STUB_LOCAL_IP
+
+
+def test_non_local_deployment_has_no_local_ip(tmp_path):
+    values = _local_ip_project(tmp_path, local=False).build_final_helm_values(write_on_disk=False)
+
+    assert "localIp" not in values.to_dict()
+
+
+def test_local_ip_lookup_failure_does_not_abort_generation(tmp_path, monkeypatch):
+    def unreachable(local=False):
+        raise OSError("Network is unreachable")
+
+    monkeypatch.setattr("ch_cli_tools.model.get_cluster_ip", unreachable)
+    values = _local_ip_project(tmp_path, local=True).build_final_helm_values(write_on_disk=False)
+
+    assert values.local is True
+    assert "localIp" not in values.to_dict()
 
 
 def test_registry_absent_when_nothing_registry_related_is_configured(tmp_path):

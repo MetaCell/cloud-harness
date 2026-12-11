@@ -101,6 +101,7 @@ from .utils import (
     dict_merge,
     env_suffixed_path,
     find_files,
+    get_cluster_ip,
     get_git_commit_hash,
     get_yaml_parser,
     merge_with_layer,
@@ -1651,6 +1652,13 @@ class CHProject:
             "secured_gatekeepers": self.config.secured_gatekeepers,
             "tls": self.config.tls,
         }
+        if self.config.local:
+            # Gatekeepers resolve the app domains to this address through
+            # hostAliases (helm _helpers.tpl), which rejects an empty ip.
+            try:
+                final_allvalues["localIp"] = get_cluster_ip(local=True)
+            except Exception as e:
+                logger.warning("Cannot determine the local cluster ip: %s", e)
         if self.config.domain:
             final_allvalues["domain"] = self.config.domain
         if self.config.namespace:
