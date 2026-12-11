@@ -99,6 +99,7 @@ from .utils import (
     _merge_base_chain,
     content_hash,
     dict_merge,
+    dockerignore_spec,
     env_suffixed_path,
     find_files,
     get_cluster_ip,
@@ -441,8 +442,17 @@ class CHApp:
     @property
     def app_entrypoint(self) -> Path | None:
         """Where the app's __main__.py lives, if its Dockerfile/requirements call for overriding the entrypoint."""
+        context = self.build_context
+        # A __main__.py the .dockerignore keeps out of the image (e.g. a legacy
+        # server left next to the app) cannot be the container's entrypoint.
+        ignored = dockerignore_spec(context)
         candidates = sorted(
-            find_files(self.build_context, "__main__.py"), key=lambda p: len(p.parts)
+            (
+                main
+                for main in find_files(context, "__main__.py")
+                if not ignored.match_file(main.relative_to(context).as_posix())
+            ),
+            key=lambda p: len(p.parts),
         )
         if not candidates:
             return None
@@ -1656,7 +1666,7 @@ class CHProject:
             # Gatekeepers resolve the app domains to this address through
             # hostAliases (helm _helpers.tpl), which rejects an empty ip.
             try:
-                final_allvalues["localIp"] = get_cluster_ip(local=True)
+                final_allvalues["localIp"] = get_cluster_ip(local=True, in_cluster=True)
             except Exception as e:
                 logger.warning("Cannot determine the local cluster ip: %s", e)
         if self.config.domain:

@@ -384,11 +384,13 @@ def test_ssh_default_set_on_every_artifact(tmp_path):
 
 
 def _entrypoint_app_project(
-    tmp_path, dockerfile_text="", requirements_text=None, main_dirs=()
+    tmp_path, dockerfile_text="", requirements_text=None, main_dirs=(), dockerignore_text=None
 ):
     app_spec = {"Dockerfile": dockerfile_text or "FROM scratch\n"}
     if requirements_text is not None:
         app_spec["requirements.txt"] = requirements_text
+    if dockerignore_text is not None:
+        app_spec[".dockerignore"] = dockerignore_text
     for main_dir in main_dirs:
         node = app_spec
         for part in main_dir.split("/"):
@@ -447,6 +449,29 @@ def test_entrypoint_none_without_main(tmp_path):
         tmp_path, dockerfile_text="ARG CLOUDHARNESS_FLASK\nFROM $CLOUDHARNESS_FLASK\n"
     )
     assert project["myapp"].app_entrypoint is None
+
+
+def test_entrypoint_ignores_main_kept_out_of_the_image(tmp_path):
+    # A Django app whose legacy Flask server still sits in the build context,
+    # excluded from the image by .dockerignore: overriding the command with its
+    # __main__.py would start a file the image does not contain.
+    project = _entrypoint_app_project(
+        tmp_path,
+        dockerfile_text="ARG CLOUDHARNESS_DJANGO\nFROM $CLOUDHARNESS_DJANGO\n",
+        main_dirs=["server/myapp_code"],
+        dockerignore_text="node_modules\nserver\n**/__pycache__\n",
+    )
+    assert project["myapp"].app_entrypoint is None
+
+
+def test_entrypoint_ignored_main_does_not_shadow_the_app_one(tmp_path):
+    project = _entrypoint_app_project(
+        tmp_path,
+        dockerfile_text="ARG CLOUDHARNESS_FLASK\nFROM $CLOUDHARNESS_FLASK\n",
+        main_dirs=["old", "backend/myapp_code"],
+        dockerignore_text="# legacy\nold\n",
+    )
+    assert project["myapp"].app_entrypoint.name == "myapp_code"
 
 
 def test_unit_test_commands_requires_the_enabled_flag(tmp_path):

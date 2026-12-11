@@ -965,6 +965,19 @@ def test_local_deployment_sets_local_ip(tmp_path):
     assert values.to_dict()["localIp"] == STUB_LOCAL_IP
 
 
+def test_local_ip_is_the_address_reachable_from_the_pods(tmp_path, monkeypatch):
+    calls = []
+
+    def recording(**kwargs):
+        calls.append(kwargs)
+        return STUB_LOCAL_IP
+
+    monkeypatch.setattr("ch_cli_tools.model.get_cluster_ip", recording)
+    _local_ip_project(tmp_path, local=True).build_final_helm_values(write_on_disk=False)
+
+    assert calls == [{"local": True, "in_cluster": True}]
+
+
 def test_local_ip_is_written_to_values_yaml(tmp_path):
     out = tmp_path / "deployment"
     _local_ip_project(tmp_path, local=True, output_path=str(out)).build_final_helm_values()
@@ -980,7 +993,7 @@ def test_non_local_deployment_has_no_local_ip(tmp_path):
 
 
 def test_local_ip_lookup_failure_does_not_abort_generation(tmp_path, monkeypatch):
-    def unreachable(local=False):
+    def unreachable(local=False, in_cluster=False):
         raise OSError("Network is unreachable")
 
     monkeypatch.setattr("ch_cli_tools.model.get_cluster_ip", unreachable)

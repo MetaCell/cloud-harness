@@ -264,6 +264,13 @@ _EXCLUDED_WALK_SEGMENTS = {
 }
 
 
+def dockerignore_spec(context: Path) -> pathspec.PathSpec:
+    """The build context's .dockerignore: what it matches stays out of the image."""
+    dockerignore = context / ".dockerignore"
+    lines = dockerignore.read_text().splitlines() if dockerignore.exists() else []
+    return pathspec.PathSpec.from_lines("gitwildmatch", lines)
+
+
 def find_files(path: Path, filename: str) -> list[Path]:
     candidates = []
     for root, dirs, files in path.walk():
@@ -301,16 +308,27 @@ def get_sub_paths(base_path):
     return tuple(path for path in glob.glob(base_path + "/*") if isdir(path))
 
 
-def get_cluster_ip(local=False):
+def get_cluster_ip(local=False, in_cluster=False):
+    """
+    Address of the local cluster ingress.
+
+    in_cluster: the address is resolved from inside the pods (gatekeepers' hostAliases)
+    rather than from the developer machine (hosts file).
+    """
     if local:
         # Try to get LoadBalancer IP from ingress-nginx first (preferred for local dev with minikube tunnel)
         try:
             out = subprocess.check_output([
-                'kubectl', '-n', 'ingress-nginx', 'get', 'svc', 'ingress-nginx-controller',
-                '-o', 'jsonpath={.status.loadBalancer.ingress[0].ip}'
-            ], timeout=5).decode("utf-8").strip()
-            if out and out != '<no value>':
-                return out
+                'kubectl', '-n', 'ingress-nginx', 'get', 'svc', 'ingress-nginx-controller', '-o', 'json'
+            ], timeout=5).decode("utf-8")
+            svc = json.loads(out)
+            lb_ingress = (svc.get('status', {}).get('loadBalancer', {}).get('ingress') or [{}])[0]
+            if lb_ingress.get('ip'):
+                return lb_ingress['ip']
+            if in_cluster and lb_ingress.get('hostname') and svc.get('spec', {}).get('clusterIP'):
+                # docker-desktop publishes the LoadBalancer on the host only (hostname: localhost):
+                # the pods cannot reach it through the host address, but they reach the ClusterIP
+                return svc['spec']['clusterIP']
         except:
             pass
         # Try minikube with profile detection for local development
