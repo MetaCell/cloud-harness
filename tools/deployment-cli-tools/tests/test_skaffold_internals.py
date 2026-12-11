@@ -626,6 +626,7 @@ def test_git_clone_hooks_reach_the_skaffold_artifact():
     assert len(hooks) == 2
 
     no_path_command = hooks[0]["command"]
+    assert skaffold._CLONE_SH.is_file()
     assert no_path_command[0:2] == ["sh", str(skaffold._CLONE_SH)]
     assert no_path_command[2:] == [
         "master",

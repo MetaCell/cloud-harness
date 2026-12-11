@@ -73,7 +73,7 @@ from .utils import dict_merge  # type: ignore
 
 # tools/clone.sh, shipped alongside this package - not part of any deployed
 # project, so it's located relative to this file, not project.root/ch_path.
-_CLONE_SH = Path(__file__).resolve().parent.parent.parent.parent / "clone.sh"
+_CLONE_SH = Path(__file__).resolve().parent.parent.parent / "clone.sh"
 
 
 @register_file(
