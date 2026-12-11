@@ -1,0 +1,107 @@
+{{- /*
+Migration aid (ingress.bridge): while DNS still sends some clients to the previous ingress controller,
+that controller forwards every host of the deployment to the current one instead of answering 404.
+One Ingress of the previous controller's class per application, on the application's own TLS secret.
+They carry no cert-manager annotation: the certificates belong to the application Ingresses.
+
+Nothing is configured per deployment: the bridge follows the cluster (see deploy_utils.ingress.bridge.active).
+
+ingress.bridge.to must not be an entry point where the current controller also serves Ingresses of
+the bridge class (Traefik's ingress-nginx provider does, on web and websecure): it would forward the
+bridge Ingress to itself in a loop.
+
+Keep the host list in line with the application Ingress in ingress.yaml.
+*/}}
+{{- /*
+"true" when bridge Ingresses apply, empty otherwise. They do while both Services exist on the cluster:
+- ingress.bridge.from, the previous controller: once it is uninstalled, the next deployment drops the bridge;
+- ingress.bridge.to, where the bridge forwards: without it the previous controller would answer 503.
+lookup needs the cluster, so `helm template` renders no bridge; `helm template --dry-run=server` does.
+*/}}
+{{- define "deploy_utils.ingress.bridge.active" -}}
+  {{- $bridge := .Values.ingress.bridge | default dict -}}
+  {{- if and .Values.ingress.enabled $bridge.enabled (ne .Values.ingress.ingressClass $bridge.ingressClass) -}}
+    {{- if lookup "v1" "Service" $bridge.from.namespace $bridge.from.name -}}
+      {{- if lookup "v1" "Service" $bridge.to.namespace $bridge.to.name -}}
+true
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $bridge := .Values.ingress.bridge | default dict }}
+{{- if include "deploy_utils.ingress.bridge.active" . }}
+  {{- $domain := .Values.domain }}
+  {{- $tls := not (not .Values.tls) }}
+  {{- $mainapp := .Values.mainapp }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: ingress-bridge
+  labels:
+    app.kubernetes.io/component: ingress-bridge
+spec:
+  type: ExternalName
+  externalName: {{ printf "%s.%s.svc.cluster.local" $bridge.to.name $bridge.to.namespace | quote }}
+  ports:
+  - name: http
+    port: {{ $bridge.to.port }}
+  {{- range $app := .Values.apps }}
+    {{- $isMain := and $mainapp $app.harness.name (eq $app.harness.name $mainapp) }}
+    {{- if or $app.harness.subdomain $app.harness.domain $app.harness.aliases $isMain }}
+      {{- $appIngressName := default $app.harness.service.name $app.harness.name }}
+      {{- $hosts := list }}
+      {{- if $app.harness.subdomain }}
+        {{- $hosts = append $hosts (printf "%s.%s" $app.harness.subdomain $domain) }}
+      {{- end }}
+      {{- if $app.harness.domain }}
+        {{- $hosts = append $hosts $app.harness.domain }}
+      {{- end }}
+      {{- range $alias := $app.harness.aliases }}
+        {{- $hosts = append $hosts (printf "%s.%s" $alias $domain) }}
+      {{- end }}
+      {{- if $isMain }}
+        {{- $hosts = append $hosts $domain }}
+      {{- end }}
+      {{- $hosts = uniq $hosts }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ printf "%s-bridge" $appIngressName | quote }}
+  labels:
+    app.kubernetes.io/component: ingress-bridge
+  annotations:
+    kubernetes.io/ingress.class: {{ $bridge.ingressClass }} # Deprecated by Kubernetes, however still required for GKE
+    nginx.ingress.kubernetes.io/ssl-redirect: {{ (and $tls $.Values.ingress.ssl_redirect) | quote }}
+    nginx.ingress.kubernetes.io/proxy-body-size: '{{ $.Values.proxy.payload.max }}m'
+    # Streamed either way: the current controller applies the application's own buffering.
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: {{ $app.harness.proxy.timeout.read | default $.Values.proxy.timeout.read | default 180 | quote }}
+    nginx.ingress.kubernetes.io/proxy-send-timeout: {{ $app.harness.proxy.timeout.send | default $.Values.proxy.timeout.send | default 180 | quote }}
+spec:
+  ingressClassName: {{ $bridge.ingressClass }}
+  rules:
+      {{- range $host := $hosts }}
+  - host: {{ $host | quote }}
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: ingress-bridge
+            port:
+              number: {{ $bridge.to.port }}
+      {{- end }}
+      {{- if $tls }}
+  tls:
+  - hosts:
+        {{- range $host := $hosts }}
+      - {{ $host | quote }}
+        {{- end }}
+    secretName: {{ printf "tls-secret-%s" $appIngressName }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+{{- end }}

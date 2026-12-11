@@ -29,7 +29,23 @@ spec:
   buffering:
     maxRequestBodyBytes: {{ mul .Values.proxy.payload.max 1048576 }}
     memRequestBodyBytes: 131072
-    memResponseBodyBytes: 131072
+    # A buffered response reaches the client only once complete, so server-sent events and
+    # other streamed responses would never arrive. Needs Traefik v3.8+ and its CRDs: with older
+    # CRDs Helm drops the field (kubectl's strict validation rejects it) and responses stay
+    # buffered.
+    disableResponseBuffer: true
+---
+# Bare domain to www: equivalent of nginx.ingress.kubernetes.io/from-to-www-redirect, attached
+# only to the router of the bare-domain Ingress (see ingress.yaml)
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: ch-www-redirect
+spec:
+  redirectRegex:
+    regex: "^https?://[^/]+(.*)$"
+    replacement: "{{ ternary "https" "http" $tls }}://www.{{ .Values.domain }}${1}"
+    permanent: true
 {{- if and $tls .Values.ingress.ssl_redirect }}
 ---
 # SSL redirect: equivalent of nginx.ingress.kubernetes.io/ssl-redirect
