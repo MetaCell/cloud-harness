@@ -25,6 +25,13 @@ def test_setting_and_getting_auth_token():
     assert get_authentication_token() == TEST_AUTHENTICATION_TOKEN
 
 
+def test_a_request_without_token_does_not_inherit_the_previous_one():
+    set_authentication_token(TEST_AUTHENTICATION_TOKEN)
+    for missing in (None, ""):
+        set_authentication_token(missing)
+        assert get_authentication_token() is None
+
+
 def test_decoding():
     mocker = AuthClient
     mocker.decode_token = new_decode_token
