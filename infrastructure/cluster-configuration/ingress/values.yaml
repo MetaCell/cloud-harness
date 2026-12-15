@@ -1,7 +1,22 @@
-controller:
-  config:
-    http-snippet: |
-      proxy_cache_path /tmp/nginx-cache levels=1:2 keys_zone=static-cache:2m max_size=100m inactive=7d use_temp_path=off;
-      proxy_cache_key $scheme$proxy_host$request_uri;
-      proxy_cache_lock on;
-      proxy_cache_use_stale updating;
+# see https://github.com/traefik/traefik-helm-chart/blob/master/traefik/values.yaml
+image:
+  # Chart 43.1.0 ships v3.8.0; v3.8.1 carries security fixes.
+  tag: v3.8.1
+
+providers:
+  kubernetesIngress:
+    # Prefix paths match whole path elements, as the Kubernetes spec defines. Without it "/f"
+    # also matches "/foo", and white-listed Prefix paths routed around the gatekeeper would
+    # take every such sibling path with them.
+    strictPrefixMatching: true
+
+ports:
+  web:
+    transport:
+      respondingTimeouts:
+        # The 60s default covers reading the whole request body, which cuts slow uploads short.
+        readTimeout: 600s
+  websecure:
+    transport:
+      respondingTimeouts:
+        readTimeout: 600s

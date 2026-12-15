@@ -35,12 +35,35 @@ ingress:
   enabled: true
   # -- K8s Name of ingress.
   name: cloudharness-ingress
-  # -- The ingress class to use (e.g. "nginx", "traefik").
-  ingressClass: nginx
+  # -- The ingress class to use: "traefik" (Traefik v3.8+ with its CRDs, as the templates create
+  # Traefik Middlewares) or "nginx" (ingress-nginx).
+  ingressClass: traefik
   # -- Additional custom annotations to add to the Ingress resource.
   annotations: {}
   # -- Enables/disables SSL redirect.
   ssl_redirect: true
+  # Migration aid for moving to `ingressClass` from another ingress controller without downtime.
+  # Clients whose DNS still resolves to the previous controller keep reaching it; with the bridge
+  # it forwards every host of the deployment to the current controller instead of answering 404.
+  # The bridge follows the cluster: it is deployed while both Services below exist, and dropped
+  # by the first deployment after the previous controller is uninstalled.
+  bridge:
+    # -- Allows the bridge. The deployer then reads the two Services below (Helm `lookup`), so
+    # it needs `get` on Services in their namespaces.
+    enabled: false
+    # -- Ingress class of the previous controller. Its annotations are those of ingress-nginx.
+    ingressClass: nginx
+    # -- Service of the previous controller.
+    from:
+      namespace: ingress-nginx
+      name: ingress-nginx-controller
+    # -- Service of the current controller that the previous one forwards to, over plain HTTP.
+    # It must trust the previous controller's X-Forwarded-* headers, and must not serve
+    # Ingresses of `bridge.ingressClass` itself (see docs/ingress-domains-proxies.md).
+    to:
+      namespace: traefik
+      name: traefik-bridge
+      port: 80
   letsencrypt:
     # -- Whether to provision a cert-manager ACME Issuer for Let's Encrypt. Set to
     # false to use externally provided TLS certificates (e.g. ACM/ALB, commercial
