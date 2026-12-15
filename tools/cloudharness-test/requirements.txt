@@ -1,3 +1,5 @@
 openapi-spec-validator==0.5.1
 schemathesis<4.0.0
+# schemathesis 3.x imports hypothesis.internal.conjecture.utils.many, removed in hypothesis 6.172.0
+hypothesis<6.172
 cloudharness_model
